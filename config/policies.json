@@ -1,0 +1,16 @@
+{
+  "PAN": {
+    "regex": "[A-Z]{5}[0-9]{4}[A-Z]",
+    "severity": "HIGH",
+    "actions": {
+      "*": "BLOCK"
+    }
+  },
+  "AADHAAR": {
+    "regex": "(?:^|[^0-9])([0-9]{4}[\\s-]?[0-9]{4}[\\s-]?[0-9]{4})(?![0-9])",
+    "severity": "CRITICAL",
+    "actions": {
+      "*": "BLOCK"
+    }
+  }
+}
