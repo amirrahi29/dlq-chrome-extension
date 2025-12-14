@@ -1,14 +1,24 @@
 (function () {
-  // Skip internal chrome pages safely
-  if (location.protocol === "chrome:" || location.protocol === "chrome-extension:") {
+  // ===============================
+  // 0. Skip internal chrome pages
+  // ===============================
+  if (
+    location.protocol === "chrome:" ||
+    location.protocol === "chrome-extension:"
+  ) {
     return;
   }
 
+  // ===============================
+  // 1. State
+  // ===============================
   let DLP_POLICIES = {};
   let READY = false;
   const snapshots = new WeakMap();
 
-  // Load policies (CSP safe)
+  // ===============================
+  // 2. Load policies from background
+  // ===============================
   try {
     chrome.runtime.sendMessage({ type: "GET_POLICIES" }, (res) => {
       if (!chrome.runtime.lastError && res?.ok) {
@@ -18,36 +28,56 @@
     });
   } catch {}
 
-  function _forceDeleteContentEditable(target) {
-    try {
-      target.focus();
-      const sel = window.getSelection();
-      if (!sel) return;
-      const range = document.createRange();
-      range.selectNodeContents(target);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      document.execCommand("delete");
-    } catch {}
-  }
-
+  // ===============================
+  // 3. Safe helpers
+  // ===============================
   function _forceResetInput(target, snap) {
     try {
+      if (!target) return;
       if (snap) restoreState(target, snap);
       else target.value = "";
     } catch {}
   }
 
+  function _forceDeleteContentEditable(target) {
+    try {
+      if (!target || !target.isConnected) return;
+
+      // React-safe hard clear
+      target.innerText = "";
+      target.textContent = "";
+
+      // Optional selection cleanup (safe only)
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      if (!document.contains(target)) return;
+
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      document.execCommand("delete");
+    } catch {
+      // silent by design (enterprise)
+    }
+  }
+
   async function _blockNow(result, event, target, ctx) {
-    // Log first
+    // Audit first
     logViolation(result.rule, "BLOCK", ctx);
 
-    // Decision UI + prevent insertion
-    await takeDecision({ ...result, action: "BLOCK" }, event, target);
+    // UI + cancel browser action
+    await takeDecision(
+      { ...result, action: "BLOCK" },
+      event,
+      target
+    );
 
     // Enforce removal
     const snap = snapshots.get(target);
     const tag = (target.tagName || "").toLowerCase();
+
     if (tag === "input" || tag === "textarea") {
       _forceResetInput(target, snap);
     } else if (target.isContentEditable) {
@@ -55,7 +85,37 @@
     }
   }
 
-  // PRE: stops paste/typing before it lands (when browser provides data)
+  // ===============================
+  // 4. PASTE (most reliable)
+  // ===============================
+  async function handlePaste(event) {
+    if (!READY) return;
+
+    const target = getEditableTarget(event);
+    if (!target) return;
+
+    const ctx = resolveContext();
+    snapshots.set(target, snapshotState(target));
+
+    const paste = getClipboardText(event);
+    if (!paste) return;
+
+    const tag = (target.tagName || "").toLowerCase();
+    const nextText =
+      tag === "input" || tag === "textarea"
+        ? buildNextTextForInput(target, paste)
+        : getCurrentText(target) + paste;
+
+    const result = evaluatePolicies(nextText, ctx, DLP_POLICIES);
+
+    if (result.matched && result.action === "BLOCK") {
+      await _blockNow(result, event, target, ctx);
+    }
+  }
+
+  // ===============================
+  // 5. BEFOREINPUT (typing / some paste)
+  // ===============================
   async function handleBeforeInput(event) {
     if (!READY) return;
 
@@ -67,7 +127,7 @@
 
     const type = event.inputType || "";
 
-    // PASTE
+    // Paste (some browsers)
     if (type === "insertFromPaste") {
       const paste = getClipboardText(event);
       if (!paste) return;
@@ -76,7 +136,7 @@
       const nextText =
         tag === "input" || tag === "textarea"
           ? buildNextTextForInput(target, paste)
-          : (getCurrentText(target) + paste);
+          : getCurrentText(target) + paste;
 
       const result = evaluatePolicies(nextText, ctx, DLP_POLICIES);
       if (result.matched && result.action === "BLOCK") {
@@ -85,15 +145,15 @@
       return;
     }
 
-    // TYPING (insertText)
-    if (type === "insertText" && typeof event.data === "string" && event.data) {
+    // Typing
+    if (type === "insertText" && typeof event.data === "string") {
       const ch = event.data;
 
       const tag = (target.tagName || "").toLowerCase();
       const nextText =
         tag === "input" || tag === "textarea"
           ? buildNextTextForInput(target, ch)
-          : (getCurrentText(target) + ch);
+          : getCurrentText(target) + ch;
 
       const result = evaluatePolicies(nextText, ctx, DLP_POLICIES);
       if (result.matched && result.action === "BLOCK") {
@@ -102,7 +162,9 @@
     }
   }
 
-  // POST: catches editors that don’t expose data pre-insert (ChatGPT/DeepSeek)
+  // ===============================
+  // 6. INPUT (React editors fallback)
+  // ===============================
   function handleInput(event) {
     if (!READY) return;
 
@@ -113,54 +175,57 @@
     const text = getCurrentText(target);
 
     const result = evaluatePolicies(text, ctx, DLP_POLICIES);
-    if (result.matched && result.action === "BLOCK") {
-      // rollback/clean without needing event data
-      const snap = snapshots.get(target);
-      const tag = (target.tagName || "").toLowerCase();
+    if (!result.matched || result.action !== "BLOCK") return;
 
-      logViolation(result.rule, "BLOCK", ctx);
+    logViolation(result.rule, "BLOCK", ctx);
 
-      if (tag === "input" || tag === "textarea") {
-        _forceResetInput(target, snap);
-      } else if (target.isContentEditable) {
-        _forceDeleteContentEditable(target);
-      }
+    const snap = snapshots.get(target);
+    const tag = (target.tagName || "").toLowerCase();
+
+    if (tag === "input" || tag === "textarea") {
+      _forceResetInput(target, snap);
+    } else if (target.isContentEditable) {
+      _forceDeleteContentEditable(target);
     }
   }
 
-  // FINAL guard: MutationObserver (React re-render safety)
-  let obsScheduled = false;
+  // ===============================
+  // 7. MutationObserver (last guard)
+  // ===============================
+  let scheduled = false;
   const observer = new MutationObserver(() => {
-    if (!READY) return;
-    if (obsScheduled) return;
-    obsScheduled = true;
+    if (!READY || scheduled) return;
+    scheduled = true;
 
     requestAnimationFrame(() => {
-      obsScheduled = false;
-
-      // Only scan contenteditable nodes (AI tools mostly)
+      scheduled = false;
       const ctx = resolveContext();
-      const nodes = document.querySelectorAll('[contenteditable="true"]');
 
-      for (const el of nodes) {
-        const text = el.innerText || el.textContent || "";
-        if (!text) continue;
+      document
+        .querySelectorAll('[contenteditable="true"]')
+        .forEach((el) => {
+          const text = el.innerText || el.textContent || "";
+          if (!text) return;
 
-        const result = evaluatePolicies(text, ctx, DLP_POLICIES);
-        if (result.matched && result.action === "BLOCK") {
-          logViolation(result.rule, "BLOCK", ctx);
-          _forceDeleteContentEditable(el);
-        }
-      }
+          const result = evaluatePolicies(text, ctx, DLP_POLICIES);
+          if (result.matched && result.action === "BLOCK") {
+            logViolation(result.rule, "BLOCK", ctx);
+            _forceDeleteContentEditable(el);
+          }
+        });
     });
   });
 
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
-    characterData: true
+    characterData: true,
   });
 
+  // ===============================
+  // 8. Register listeners
+  // ===============================
+  document.addEventListener("paste", handlePaste, true);
   document.addEventListener("beforeinput", handleBeforeInput, true);
   document.addEventListener("input", handleInput, true);
 })();

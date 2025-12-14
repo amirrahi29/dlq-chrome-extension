@@ -15,20 +15,19 @@ function _ensureModalStyles() {
       font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
     }
     #qdlp-modal {
-      width: 440px;
+      width: 460px;
       background: #ffffff;
       border-radius: 16px;
       box-shadow: 0 30px 80px rgba(0,0,0,.35);
-      padding: 22px;
-      transform: translateY(0);
+      padding: 24px;
       animation: qdlpIn .14s ease-out;
     }
     @keyframes qdlpIn {
-      from { opacity: .0; transform: translateY(6px) scale(.99); }
-      to   { opacity: 1;  transform: translateY(0) scale(1); }
+      from { opacity: 0; transform: translateY(6px) scale(.99); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
     }
     #qdlp-title {
-      margin: 0 0 8px;
+      margin: 0 0 10px;
       font-size: 16px;
       color: #b91c1c;
       font-weight: 700;
@@ -36,35 +35,38 @@ function _ensureModalStyles() {
       align-items: center;
       gap: 8px;
     }
-    #qdlp-msg {
-      margin: 0 0 14px;
+    #qdlp-desc {
       font-size: 13px;
       color: #334155;
-      line-height: 1.45;
+      line-height: 1.5;
+      margin-bottom: 16px;
     }
     #qdlp-card {
       background: #fef2f2;
       border: 1px solid #fecaca;
       color: #7f1d1d;
       border-radius: 12px;
-      padding: 10px 12px;
-      font-size: 12px;
-      margin-bottom: 16px;
+      padding: 12px;
+      font-size: 12.5px;
+      margin-bottom: 18px;
+    }
+    #qdlp-card div {
+      margin-bottom: 4px;
     }
     #qdlp-actions {
       display: flex;
       justify-content: flex-end;
-      gap: 10px;
     }
     .qdlp-btn {
       border: none;
-      padding: 9px 14px;
+      padding: 9px 18px;
       border-radius: 10px;
       cursor: pointer;
       font-size: 13px;
       font-weight: 600;
+      background: #dc2626;
+      color: #ffffff;
     }
-    .qdlp-danger { background: #dc2626; color: #fff; }
   `;
   document.documentElement.appendChild(style);
 }
@@ -73,7 +75,6 @@ function showBlockPopup({ rule, site, severity }) {
   return new Promise((resolve) => {
     _ensureModalStyles();
 
-    // One popup at a time
     if (document.getElementById("qdlp-overlay")) {
       resolve();
       return;
@@ -82,22 +83,23 @@ function showBlockPopup({ rule, site, severity }) {
     const overlay = document.createElement("div");
     overlay.id = "qdlp-overlay";
 
-    const sev = severity ? String(severity) : "HIGH";
-
     overlay.innerHTML = `
       <div id="qdlp-modal" role="dialog" aria-modal="true">
-        <div id="qdlp-title">⛔ Data Loss Prevention</div>
-        <p id="qdlp-msg">
-          Sensitive information was detected and blocked. This helps prevent accidental sharing
-          on websites and AI tools.
-        </p>
-        <div id="qdlp-card">
-          <div><b>Detected:</b> ${rule}</div>
-          <div><b>Severity:</b> ${sev}</div>
-          <div><b>Website:</b> ${site}</div>
+        <div id="qdlp-title">🔒 Data Loss Prevention Policy Applied</div>
+
+        <div id="qdlp-desc">
+          To protect sensitive information, this action has been blocked in
+          accordance with your organization’s data security policy.
         </div>
+
+        <div id="qdlp-card">
+          <div><strong>Data Type:</strong> ${rule}</div>
+          <div><strong>Risk Level:</strong> ${severity || "High"}</div>
+          <div><strong>Website:</strong> ${site}</div>
+        </div>
+
         <div id="qdlp-actions">
-          <button class="qdlp-btn qdlp-danger" id="qdlp-ok">OK</button>
+          <button class="qdlp-btn" id="qdlp-ok">Understood</button>
         </div>
       </div>
     `;
@@ -111,21 +113,7 @@ function showBlockPopup({ rule, site, severity }) {
   });
 }
 
-function _forceDeleteContentEditable(target) {
-  try {
-    target.focus();
-    const sel = window.getSelection();
-    if (!sel) return;
-    const range = document.createRange();
-    range.selectNodeContents(target);
-    sel.removeAllRanges();
-    sel.addRange(range);
-    document.execCommand("delete");
-  } catch {}
-}
-
 async function takeDecision(result, event, target) {
-  // Always stop the input when BLOCK matched
   try { event.preventDefault(); } catch {}
   try { event.stopImmediatePropagation(); } catch {}
 
@@ -135,9 +123,18 @@ async function takeDecision(result, event, target) {
     severity: result.severity
   });
 
-  // Enforce removal in rich editors (AI tools)
   if (target?.isContentEditable) {
-    setTimeout(() => _forceDeleteContentEditable(target), 0);
+    setTimeout(() => {
+      try {
+        target.focus();
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(target);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand("delete");
+      } catch {}
+    }, 0);
   }
 
   return { blocked: true };
