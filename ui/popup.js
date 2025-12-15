@@ -1,7 +1,10 @@
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
-  }[c]));
+function fmtTime(iso) {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString();
+  } catch {
+    return iso;
+  }
 }
 
 chrome.storage.local.get(["dlpLogs"], (res) => {
@@ -9,15 +12,20 @@ chrome.storage.local.get(["dlpLogs"], (res) => {
   const el = document.getElementById("logs");
 
   if (!logs.length) {
-    el.textContent = "No violations yet.";
+    el.innerHTML = `<div class="small">No violations yet.</div>`;
     return;
   }
 
-  el.innerHTML = logs.slice(0, 8).map((x) => `
-    <div class="logItem">
-      <div><b>${esc(x.rule)}</b> (${esc(x.action)})</div>
-      <div>${esc(x.site)}</div>
-      <div style="opacity:.8">${esc(x.time)}</div>
-    </div>
-  `).join("");
+  el.innerHTML = logs
+    .slice(0, 10)
+    .map((l) => {
+      return `
+        <div class="logRow">
+          <div><strong>${l.rule}</strong> <span class="small">(${l.action})</span></div>
+          <div class="small">${l.site}</div>
+          <div class="small">${fmtTime(l.time)}</div>
+        </div>
+      `;
+    })
+    .join("");
 });

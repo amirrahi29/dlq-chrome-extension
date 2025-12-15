@@ -1,3 +1,7 @@
+/* ===============================
+   Q-DLP Decision & Popup Engine
+   =============================== */
+
 function _ensureModalStyles() {
   if (document.getElementById("qdlp-style")) return;
 
@@ -29,11 +33,8 @@ function _ensureModalStyles() {
     #qdlp-title {
       margin: 0 0 10px;
       font-size: 16px;
-      color: #b91c1c;
       font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 8px;
+      color: #b91c1c;
     }
     #qdlp-desc {
       font-size: 13px;
@@ -50,12 +51,10 @@ function _ensureModalStyles() {
       font-size: 12.5px;
       margin-bottom: 18px;
     }
-    #qdlp-card div {
-      margin-bottom: 4px;
-    }
     #qdlp-actions {
       display: flex;
       justify-content: flex-end;
+      gap: 10px;
     }
     .qdlp-btn {
       border: none;
@@ -64,78 +63,122 @@ function _ensureModalStyles() {
       cursor: pointer;
       font-size: 13px;
       font-weight: 600;
+    }
+    .qdlp-primary {
       background: #dc2626;
-      color: #ffffff;
+      color: #fff;
+    }
+    .qdlp-secondary {
+      background: #e5e7eb;
+      color: #111827;
     }
   `;
   document.documentElement.appendChild(style);
 }
 
-function showBlockPopup({ rule, site, severity }) {
+function _isSkippable(severity) {
+  return severity === "LOW" || severity === "MEDIUM";
+}
+
+/**
+ * Enterprise behavior:
+ * - LOW/MEDIUM: Cancel + Proceed (NO "Understood")
+ * - HIGH/CRITICAL: Understood only (no proceed)
+ */
+function showPolicyPopup({ rule, site, severity }) {
   return new Promise((resolve) => {
     _ensureModalStyles();
 
     if (document.getElementById("qdlp-overlay")) {
-      resolve();
+      resolve("BLOCK");
       return;
     }
+
+    const skippable = _isSkippable(severity);
 
     const overlay = document.createElement("div");
     overlay.id = "qdlp-overlay";
 
     overlay.innerHTML = `
       <div id="qdlp-modal" role="dialog" aria-modal="true">
-        <div id="qdlp-title">🔒 Data Loss Prevention Policy Applied</div>
+        <div id="qdlp-title">🔒 Data Protection Policy</div>
 
         <div id="qdlp-desc">
-          To protect sensitive information, this action has been blocked in
-          accordance with your organization’s data security policy.
+          ${
+            skippable
+              ? "This content may contain sensitive information. Proceed only if you are authorized."
+              : "This action violates your organization’s data protection policy and cannot be skipped."
+          }
         </div>
 
         <div id="qdlp-card">
           <div><strong>Data Type:</strong> ${rule}</div>
-          <div><strong>Risk Level:</strong> ${severity || "High"}</div>
+          <div><strong>Risk Level:</strong> ${severity}</div>
           <div><strong>Website:</strong> ${site}</div>
         </div>
 
         <div id="qdlp-actions">
-          <button class="qdlp-btn" id="qdlp-ok">Understood</button>
+          ${
+            skippable
+              ? `
+                  <button class="qdlp-btn qdlp-secondary" id="qdlp-cancel">Cancel</button>
+                  <button class="qdlp-btn qdlp-primary" id="qdlp-proceed">Proceed</button>
+                `
+              : `<button class="qdlp-btn qdlp-primary" id="qdlp-understood">Understood</button>`
+          }
         </div>
       </div>
     `;
 
-    overlay.querySelector("#qdlp-ok").onclick = () => {
-      overlay.remove();
-      resolve();
-    };
+    if (skippable) {
+      overlay.querySelector("#qdlp-cancel").onclick = () => {
+        overlay.remove();
+        resolve("BLOCK");
+      };
+      overlay.querySelector("#qdlp-proceed").onclick = () => {
+        overlay.remove();
+        resolve("PROCEED");
+      };
+    } else {
+      overlay.querySelector("#qdlp-understood").onclick = () => {
+        overlay.remove();
+        resolve("BLOCK");
+      };
+    }
 
     document.body.appendChild(overlay);
   });
 }
 
-async function takeDecision(result, event, target) {
-  try { event.preventDefault(); } catch {}
-  try { event.stopImmediatePropagation(); } catch {}
-
-  await showBlockPopup({
+/**
+ * takeDecision returns:
+ * - { blocked: boolean, proceeded: boolean }
+ * WARN:
+ * - PROCEED => not blocked
+ * - CANCEL  => blocked (so caller can rollback)
+ */
+async function takeDecision(result, event) {
+  const choice = await showPolicyPopup({
     rule: result.rule,
     site: location.hostname,
-    severity: result.severity
+    severity: result.severity || "HIGH",
   });
 
-  if (target?.isContentEditable) {
-    setTimeout(() => {
-      try {
-        target.focus();
-        const sel = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(target);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        document.execCommand("delete");
-      } catch {}
-    }, 0);
+  const proceeded = choice === "PROCEED";
+
+  if (result.action === "WARN") {
+    if (proceeded) return { blocked: false, proceeded: true };
+    try { event.preventDefault(); } catch {}
+    try { event.stopImmediatePropagation(); } catch {}
+    return { blocked: true, proceeded: false };
   }
 
-  return { blocked: true };
+  // BLOCK
+  if (!proceeded) {
+    try { event.preventDefault(); } catch {}
+    try { event.stopImmediatePropagation(); } catch {}
+    return { blocked: true, proceeded: false };
+  }
+
+  return { blocked: false, proceeded: true };
 }

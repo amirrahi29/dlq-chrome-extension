@@ -41,44 +41,47 @@ function getCurrentText(target) {
 
 function snapshotState(target) {
   if (!target) return null;
-  const tag = (target.tagName || "").toLowerCase();
 
-  if (tag === "input" || tag === "textarea") {
-    return {
-      kind: "value",
-      value: target.value || "",
-      s: typeof target.selectionStart === "number" ? target.selectionStart : null,
-      e: typeof target.selectionEnd === "number" ? target.selectionEnd : null
-    };
-  }
+  try {
+    if (target.isContentEditable) {
+      return { kind: "html", html: target.innerHTML || "" };
+    }
 
-  return {
-    kind: "html",
-    html: target.innerHTML
-  };
+    const tag = (target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") {
+      return {
+        kind: "value",
+        value: target.value || "",
+        s: typeof target.selectionStart === "number" ? target.selectionStart : null,
+        e: typeof target.selectionEnd === "number" ? target.selectionEnd : null
+      };
+    }
+  } catch {}
+
+  return null;
 }
 
 function restoreState(target, snap) {
   if (!target || !snap) return;
-  const tag = (target.tagName || "").toLowerCase();
+  try {
+    if (snap.kind === "html") {
+      target.innerHTML = snap.html || "";
+      return;
+    }
 
-  if (snap.kind === "value" && (tag === "input" || tag === "textarea")) {
-    target.value = snap.value || "";
-    try {
-      if (typeof snap.s === "number" && typeof snap.e === "number") {
-        target.setSelectionRange(snap.s, snap.e);
-      }
-    } catch {}
-    return;
-  }
-
-  if (snap.kind === "html") {
-    target.innerHTML = snap.html || "";
-  }
+    if (snap.kind === "value") {
+      target.value = snap.value || "";
+      try {
+        if (typeof snap.s === "number" && typeof snap.e === "number" && target.setSelectionRange) {
+          target.setSelectionRange(snap.s, snap.e);
+        }
+      } catch {}
+    }
+  } catch {}
 }
 
 function buildNextTextForInput(target, insertText) {
-  const value = target.value || "";
+  const value = target?.value || "";
   const s = typeof target.selectionStart === "number" ? target.selectionStart : value.length;
   const e = typeof target.selectionEnd === "number" ? target.selectionEnd : value.length;
   return value.slice(0, s) + (insertText || "") + value.slice(e);

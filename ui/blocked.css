@@ -1,0 +1,30 @@
+body {
+  margin: 0;
+  height: 100vh;
+  background: #0b1220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial;
+}
+.card {
+  background: #fff;
+  border-radius: 16px;
+  padding: 26px;
+  width: min(520px, 92vw);
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.45);
+}
+.icon { font-size: 52px; }
+h1 { margin: 10px 0; font-size: 22px; }
+p { margin: 0; font-size: 14px; opacity: 0.8; line-height: 1.4; }
+button {
+  margin-top: 18px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: none;
+  background: #111827;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
